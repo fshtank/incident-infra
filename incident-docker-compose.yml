@@ -1,0 +1,80 @@
+services:
+  localstack:
+    container_name: '${LOCALSTACK_DOCKER_NAME:-localstack-main}'
+    image: localstack/localstack
+    ports:
+      - '127.0.0.1:4566:4566' # LocalStack Gateway
+      - '127.0.0.1:4510-4559:4510-4559' # external services port range
+      - '127.0.0.1:443:443' # LocalStack HTTPS Gateway
+    environment:
+      # Activate LocalStack for AWS: https://docs.localstack.cloud/getting-started/auth-token/
+      - LOCALSTACK_AUTH_TOKEN=${LOCALSTACK_AUTH_TOKEN:-}
+      # LocalStack configuration: https://docs.localstack.cloud/references/configuration/
+      - DEBUG=${DEBUG:-0}
+      - PERSISTENCE=${PERSISTENCE:-0}
+    depends_on:
+      incident-db:
+        condition: service_healthy
+    volumes:
+      - '${LOCALSTACK_VOLUME_DIR:-./volume}:/var/lib/localstack'
+      - '/var/run/docker.sock:/var/run/docker.sock'
+
+  incident-db:
+    image: postgres:18.7
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: localstack
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  incident-api:
+    build:
+      context: ../incident-api
+      dockerfile: Dockerfile
+    image: incident-api:latest
+    ports:
+      - "9090:9080"
+    expose:
+      - "9080"
+    environment:
+      - DATABASE_URL=postgresql://postgres:secret@incident-db:5432/localstack
+      - LLM_BASE_URL=http://host.docker.internal:11434/v1
+      - LLM_MODEL=inkling-2-mini:26b-a5b
+    depends_on:
+      incident-db:
+        condition: service_healthy
+
+  incident-ui:
+    build:
+      context: ../incident-ui
+      dockerfile: Dockerfile
+    image: incident-ui:latest
+    expose:
+      - "9081"
+    environment:
+      # This is a fallback, .env files in the project will be used by Vite during build
+      - VITE_API_URL=http://localhost:8080/api/v1
+    depends_on:
+      - incident-api
+
+  nginx-proxy:
+    image: nginx:stable-alpine
+    ports:
+      - "8080:80"
+    volumes:
+      - /Users/rickfisher/Dev-sandbox/incident-infra/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - incident-api
+      - incident-ui
+
+volumes:
+  postgres-data:

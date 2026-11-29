@@ -1,0 +1,9 @@
+# Secrets
+.env
+
+# LocalStack runtime data
+volume/
+
+# macOS / IDE
+.DS_Store
+.idea/
